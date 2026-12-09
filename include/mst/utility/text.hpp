@@ -4,17 +4,11 @@
 
 #include <array>
 #include <charconv>
-#include <concepts>
 #include <stdexcept>
 
 namespace mst {
 
 template <typename T>
-concept Number =
-    (std::integral<T> || std::floating_point<T>) &&
-    requires(const char* first, const char* last, T& value) { std::from_chars(first, last, value); };
-
-template <Number T>
 [[nodiscard]] Result<T> parse_number(std::string_view token, std::size_t line = 0, std::size_t column = 0) {
     if (token.starts_with('+')) {
         token.remove_prefix(1);
@@ -37,7 +31,7 @@ template <Number T>
     return value;
 }
 
-template <Number T> [[nodiscard]] std::string number_text(T value) {
+template <typename T> [[nodiscard]] std::string number_text(T value) {
     std::array<char, 128> buffer{};
     const auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
     if (error != std::errc{}) {

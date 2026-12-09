@@ -4,10 +4,10 @@
 
 namespace mst {
 
-template <WeightType W> class PrimAlgorithm;
-template <WeightType W> class KruskalAlgorithm;
+template <typename W> struct PrimAlgorithm;
+template <typename W> struct KruskalAlgorithm;
 
-template <WeightType W> class SpanningTree {
+template <typename W> class SpanningTree {
   public:
     using Sum = WeightTraits<W>::Sum;
 
@@ -21,8 +21,8 @@ template <WeightType W> class SpanningTree {
     std::span<const EdgeId> incident(VertexId) const&& = delete;
 
   private:
-    friend class PrimAlgorithm<W>;
-    friend class KruskalAlgorithm<W>;
+    friend struct PrimAlgorithm<W>;
+    friend struct KruskalAlgorithm<W>;
 
     SpanningTree(Graph<W> tree, Sum weight) : tree_{std::move(tree)}, weight_{weight} {}
 
@@ -35,7 +35,9 @@ template <WeightType W> class SpanningTree {
             return fail(ErrorCode::disconnected, "the graph has no spanning tree");
         }
         std::pmr::vector<EdgeId> sorted(accepted.begin(), accepted.end(), scratch);
-        std::ranges::sort(sorted, {}, [&](EdgeId id) { return graph.edge(id).key(); });
+        std::sort(sorted.begin(), sorted.end(), [&](EdgeId left, EdgeId right) {
+            return graph.edge(left).key() < graph.edge(right).key();
+        });
         WeightAccumulator<W> weight;
         for (const auto id : sorted) {
             if (auto result = weight.add(graph.edge(id).weight); !result) {
@@ -44,8 +46,9 @@ template <WeightType W> class SpanningTree {
         }
         std::pmr::vector<Edge<W>> edges{storage};
         edges.reserve(accepted.size());
-        std::ranges::transform(accepted, std::back_inserter(edges),
-                               [&](EdgeId id) { return graph.edge(id); });
+        for (const auto id : accepted) {
+            edges.push_back(graph.edge(id));
+        }
         return SpanningTree{Graph<W>{vertices, std::move(edges), scratch}, weight.value()};
     }
 

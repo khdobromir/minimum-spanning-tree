@@ -8,7 +8,7 @@
 
 namespace mst {
 
-template <WeightType W> class MstValidator {
+template <typename W> class MstValidator {
   public:
     using Sum = WeightTraits<W>::Sum;
 
@@ -44,9 +44,11 @@ template <WeightType W> class MstValidator {
         }
 
         std::vector ordered(candidate.begin(), candidate.end());
-        std::ranges::sort(ordered, {}, [](const Edge<W>& edge) {
+        const auto key = [](const Edge<W>& edge) {
             return std::tuple{edge.weight, std::min(edge.u, edge.v), std::max(edge.u, edge.v)};
-        });
+        };
+        std::sort(ordered.begin(), ordered.end(),
+                  [&](const Edge<W>& left, const Edge<W>& right) { return key(left) < key(right); });
         const auto weight = recalculate(ordered);
         if (!weight) {
             return std::unexpected{weight.error()};
@@ -96,20 +98,21 @@ template <WeightType W> class MstValidator {
         }
         // This ordering is independent of the algorithm's acceptance order.
         std::vector ordered(graph.edges().begin(), graph.edges().end());
-        std::ranges::sort(ordered, {}, &Edge<W>::key);
+        std::sort(ordered.begin(), ordered.end(),
+                  [](const Edge<W>& left, const Edge<W>& right) { return left.key() < right.key(); });
         std::vector<std::size_t> selection(choose);
-        std::ranges::copy(std::views::iota(std::size_t{0}, choose), selection.begin());
-        using ReferenceSum = std::conditional_t<std::integral<W>, detail::ExactIntegerSum, Sum>;
+        std::iota(selection.begin(), selection.end(), std::size_t{0});
+        using ReferenceSum = std::conditional_t<std::is_integral_v<W>, detail::ExactIntegerSum, Sum>;
         std::optional<ReferenceSum> best;
         std::vector<std::size_t> best_selection;
         for (std::size_t iteration = 0; iteration < *combinations; ++iteration) {
             DisjointSetUnion sets{vertices};
-            const auto acyclic = std::ranges::all_of(selection, [&](std::size_t selected) {
+            const auto acyclic = std::all_of(selection.begin(), selection.end(), [&](std::size_t selected) {
                 return sets.unite(ordered[selected].u, ordered[selected].v);
             });
             if (acyclic) {
                 ReferenceSum weight;
-                if constexpr (std::integral<W>) {
+                if constexpr (std::is_integral_v<W>) {
                     for (const auto selected : selection) {
                         weight.add(ordered[selected].weight);
                     }
@@ -124,7 +127,7 @@ template <WeightType W> class MstValidator {
                 }
                 if (!best || weight < *best) {
                     best = weight;
-                    if constexpr (std::integral<W>) {
+                    if constexpr (std::is_integral_v<W>) {
                         best_selection = selection;
                     }
                 }
@@ -143,7 +146,7 @@ template <WeightType W> class MstValidator {
         if (!best) {
             return fail(ErrorCode::disconnected, "no spanning subset exists");
         }
-        if constexpr (std::integral<W>) {
+        if constexpr (std::is_integral_v<W>) {
             WeightAccumulator<W> total;
             for (const auto selected : best_selection) {
                 if (auto result = total.add(ordered[selected].weight); !result) {
@@ -180,7 +183,7 @@ template <WeightType W> class MstValidator {
             const auto denominator = i / common;
             const auto numerator = term / common;
             // The reduced denominator divides the previous binomial coefficient exactly.
-            MST_ASSERT(numerator > 0 && denominator > 0 && result % denominator == 0);
+            assert(numerator > 0 && denominator > 0 && result % denominator == 0);
             const auto reduced = result / denominator;
             if (reduced > limit / numerator) {
                 return std::nullopt;

@@ -4,7 +4,7 @@
 
 namespace mst {
 
-template <WeightType W> struct PathResult {
+template <typename W> struct PathResult {
     std::vector<VertexId> vertices;
     std::vector<Edge<W>> edges;
     typename WeightTraits<W>::Sum weight{};
@@ -19,7 +19,7 @@ class DfsWorkspace {
         stack_.reserve(vertices);
     }
 
-    template <WeightType W>
+    template <typename W>
     [[nodiscard]] bool search(const CsrIndex& index, std::span<const Edge<W>> edges, VertexId from,
                               VertexId to) {
         return search_edges(
@@ -27,8 +27,7 @@ class DfsWorkspace {
             [&](EdgeId id) -> const Edge<W>& { return edges[id.index()]; });
     }
 
-    template <WeightType W>
-    [[nodiscard]] bool search(const SpanningTree<W>& tree, VertexId from, VertexId to) {
+    template <typename W> [[nodiscard]] bool search(const SpanningTree<W>& tree, VertexId from, VertexId to) {
         return search_edges(
             from, to, [&](VertexId vertex) { return tree.incident(vertex); },
             [&](EdgeId id) -> const Edge<W>& { return tree.edge(id); });
@@ -43,7 +42,7 @@ class DfsWorkspace {
   private:
     template <typename Incident, typename GetEdge>
     [[nodiscard]] bool search_edges(VertexId from, VertexId to, Incident incident, GetEdge edge) {
-        std::ranges::fill(visited_, 0);
+        std::fill(visited_.begin(), visited_.end(), 0);
         stack_.clear();
         stack_.push_back(from);
         visited_[from.index()] = 1;
@@ -74,13 +73,13 @@ class DfsWorkspace {
 
 } // namespace detail
 
-template <WeightType W> struct PathFinder {
+template <typename W> struct PathFinder {
     [[nodiscard]] static Result<PathResult<W>> find(const SpanningTree<W>& tree, VertexId from, VertexId to) {
         if (from.index() >= tree.vertex_count() || to.index() >= tree.vertex_count()) {
             return fail(ErrorCode::vertex_out_of_range, "path endpoint is outside 1..n");
         }
         if (from == to) {
-            return PathResult<W>{.vertices = {from}, .edges = {}, .weight = {}};
+            return PathResult<W>{{from}, {}, {}};
         }
         detail::DfsWorkspace dfs{tree.vertex_count()};
         if (!dfs.search(tree, from, to)) {
@@ -92,8 +91,8 @@ template <WeightType W> struct PathFinder {
             path.edges.push_back(tree.edge(id));
         });
         path.vertices.push_back(from);
-        std::ranges::reverse(path.vertices);
-        std::ranges::reverse(path.edges);
+        std::reverse(path.vertices.begin(), path.vertices.end());
+        std::reverse(path.edges.begin(), path.edges.end());
         WeightAccumulator<W> total;
         for (const auto& edge : path.edges) {
             if (auto result = total.add(edge.weight); !result) {

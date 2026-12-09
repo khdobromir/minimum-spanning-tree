@@ -6,10 +6,6 @@
 #include <filesystem>
 #include <fstream>
 
-#if MST_HAS_INPLACE_VECTOR
-#include <inplace_vector>
-#endif
-
 namespace mst {
 
 namespace detail {
@@ -22,43 +18,21 @@ struct Token {
 template <std::size_t Size>
 [[nodiscard]] Result<std::array<Token, Size>> graph_tokens(std::string_view text, std::size_t line,
                                                            ErrorCode incomplete) {
-#if MST_HAS_INPLACE_VECTOR
-    std::inplace_vector<Token, Size> tokens;
-#else
     std::array<Token, Size> tokens{};
     std::size_t count = 0;
-#endif
     for (auto first = text.find_first_not_of(whitespace); first != std::string_view::npos;) {
         const auto end = text.find_first_of(whitespace, first);
         const Token token{text.substr(first, end == std::string_view::npos ? end : end - first), first + 1};
-#if MST_HAS_INPLACE_VECTOR
-        if (tokens.size() == Size) {
-#else
         if (count == Size) {
-#endif
             return fail(ErrorCode::extra_data, "too many fields on this line", line, token.column);
         }
-#if MST_HAS_INPLACE_VECTOR
-        tokens.push_back(token);
-#else
         tokens[count++] = token;
-#endif
         first = end == std::string_view::npos ? end : text.find_first_not_of(whitespace, end);
     }
-#if MST_HAS_INPLACE_VECTOR
-    if (tokens.size() != Size) {
-#else
     if (count != Size) {
-#endif
         return fail(incomplete, "too few fields on this line", line, text.size() + 1);
     }
-#if MST_HAS_INPLACE_VECTOR
-    std::array<Token, Size> result{};
-    std::ranges::copy(tokens, result.begin());
-    return result;
-#else
     return tokens;
-#endif
 }
 
 [[nodiscard]] inline Result<std::size_t> nonnegative(Token token, ErrorCode code, std::size_t line) {
@@ -70,12 +44,14 @@ template <std::size_t Size>
 
 } // namespace detail
 
-template <WeightType W> struct GraphReader {
+template <typename W> struct GraphReader {
     [[nodiscard]] static Result<Graph<W>> read(const std::filesystem::path& path,
                                                std::size_t memory_limit = default_memory_limit) {
-        return read_draft(path, memory_limit).and_then([](const GraphBuilder<W>& builder) {
-            return builder.finish();
-        });
+        auto draft = read_draft(path, memory_limit);
+        if (!draft) {
+            return std::unexpected{std::move(draft.error())};
+        }
+        return draft->finish();
     }
 
     [[nodiscard]] static Result<GraphBuilder<W>> read_draft(const std::filesystem::path& path,
@@ -177,12 +153,13 @@ template <WeightType W> struct GraphReader {
   private:
     [[nodiscard]] static Result<VertexId> vertex(detail::Token token, std::size_t count, std::size_t line) {
         auto parsed = detail::nonnegative(token, ErrorCode::vertex_out_of_range, line);
-        return parsed.and_then([&](std::size_t value) -> Result<VertexId> {
-            if (value == 0 || value > count) {
-                return fail(ErrorCode::vertex_out_of_range, "vertex must be in 1..n", line, token.column);
-            }
-            return VertexId{value - 1};
-        });
+        if (!parsed) {
+            return std::unexpected{std::move(parsed.error())};
+        }
+        if (*parsed == 0 || *parsed > count) {
+            return fail(ErrorCode::vertex_out_of_range, "vertex must be in 1..n", line, token.column);
+        }
+        return VertexId{*parsed - 1};
     }
 };
 

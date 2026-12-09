@@ -19,24 +19,14 @@ enum class WeightKind { int64, double_precision };
     return fail(ErrorCode::invalid_option, "weight type must be int64 or double");
 }
 
-template <WeightType W> [[nodiscard]] constexpr std::string_view weight_kind_name() {
-    if constexpr (std::integral<W>) {
+template <typename W> [[nodiscard]] constexpr std::string_view weight_kind_name() {
+    if constexpr (std::is_integral_v<W>) {
         return "int64";
     }
     return "double";
 }
 
-template <typename Enum, std::size_t N>
-    requires std::is_enum_v<Enum>
-[[nodiscard]] Result<Enum> choice(std::string_view value, const std::array<std::string_view, N>& names) {
-    const auto position = std::ranges::find(names, value);
-    if (position == names.end()) {
-        return fail(ErrorCode::invalid_option, "unknown value '" + std::string{value} + "'");
-    }
-    return static_cast<Enum>(position - names.begin());
-}
-
-template <WeightType W> struct FileExperiment {
+template <typename W> struct FileExperiment {
     using Weight = W;
     std::filesystem::path path;
 };

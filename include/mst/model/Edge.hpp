@@ -1,8 +1,8 @@
 #pragma once
 
 #include "mst/core/weight.hpp"
-#include "mst/utility/features.hpp"
 
+#include <cassert>
 #include <compare>
 #include <tuple>
 
@@ -22,21 +22,18 @@ template <typename Tag> class Identifier {
 using VertexId = Identifier<struct VertexTag>;
 using EdgeId = Identifier<struct EdgeTag>;
 
-template <WeightType W> struct Edge {
+template <typename W> struct Edge {
+    static_assert(std::is_same_v<W, std::int64_t> || std::is_same_v<W, double>,
+                  "only int64 and double weights are supported");
+
     VertexId u;
     VertexId v;
     W weight;
 
     [[nodiscard]] constexpr auto key() const { return std::tuple{weight, u, v}; }
-    [[nodiscard]] constexpr VertexId other(const VertexId endpoint) const
-#if MST_HAS_CONTRACTS
-        pre(endpoint == u || endpoint == v) post(result : result != endpoint)
-#endif
-    {
-        MST_ASSERT(u != v);
-#if !MST_HAS_CONTRACTS
-        MST_ASSERT(endpoint == u || endpoint == v);
-#endif
+    [[nodiscard]] constexpr VertexId other(VertexId endpoint) const {
+        assert(u != v);
+        assert(endpoint == u || endpoint == v);
         return endpoint == u ? v : u;
     }
 
@@ -49,7 +46,11 @@ template <WeightType W> struct Edge {
     }
     auto first = vertices;
     auto second = vertices - 1;
-    (first % 2 == 0 ? first : second) /= 2;
+    if (first % 2 == 0) {
+        first /= 2;
+    } else {
+        second /= 2;
+    }
     constexpr auto max = std::numeric_limits<std::size_t>::max();
     return first > max / second ? max : first * second;
 }

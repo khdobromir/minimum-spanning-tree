@@ -2,9 +2,9 @@
 
 #include <cstddef>
 #include <expected>
-#include <source_location>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace mst {
 
@@ -43,16 +43,13 @@ struct Error {
     std::string detail;
     std::size_t line{};
     std::size_t column{};
-    std::source_location origin;
 };
 
 template <typename T> using Result = std::expected<T, Error>;
 
-[[nodiscard]] inline auto fail(ErrorCode code, std::string detail = {}, std::size_t line = 0,
-                               std::size_t column = 0,
-                               std::source_location origin = std::source_location::current()) {
-    return std::unexpected(
-        Error{.code = code, .detail = std::move(detail), .line = line, .column = column, .origin = origin});
+[[nodiscard]] inline std::unexpected<Error> fail(ErrorCode code, std::string detail = {},
+                                                 std::size_t line = 0, std::size_t column = 0) {
+    return std::unexpected{Error{code, std::move(detail), line, column}};
 }
 
 [[nodiscard]] std::string_view error_name(ErrorCode code);

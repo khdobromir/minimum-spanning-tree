@@ -3,20 +3,21 @@
 #include "mst/model/Edge.hpp"
 
 #include <memory_resource>
-#include <ranges>
+#include <span>
+#include <stdexcept>
 #include <unordered_set>
 #include <vector>
 
 namespace mst {
 
-template <WeightType W> class GraphBuilder;
-template <WeightType W> class SpanningTree;
+template <typename W> class GraphBuilder;
+template <typename W> class SpanningTree;
 
 namespace detail {
 
 class CsrIndex {
   public:
-    template <WeightType W>
+    template <typename W>
     CsrIndex(std::size_t vertices, std::span<const Edge<W>> edges, std::pmr::memory_resource* storage,
              std::pmr::memory_resource* scratch)
         : offsets_(vertices + 1, storage), adjacency_(2 * edges.size(), storage) {
@@ -28,8 +29,9 @@ class CsrIndex {
             offsets_[i] += offsets_[i - 1];
         }
         std::pmr::vector<std::size_t> cursor{offsets_, scratch};
-        for (auto [index, edge] : edges | std::views::enumerate) {
-            const EdgeId id{static_cast<std::size_t>(index)};
+        for (std::size_t index = 0; index < edges.size(); ++index) {
+            const auto& edge = edges[index];
+            const EdgeId id{index};
             adjacency_[cursor[edge.u.index()]++] = id;
             adjacency_[cursor[edge.v.index()]++] = id;
         }
@@ -38,9 +40,12 @@ class CsrIndex {
     [[nodiscard]] std::size_t vertex_count() const { return offsets_.empty() ? 0 : offsets_.size() - 1; }
 
     [[nodiscard]] std::span<const EdgeId> incident(VertexId vertex) const {
-        const auto offsets = std::span{offsets_}.first(vertex_count());
-        const auto begin = span_at(offsets, vertex.index());
-        return std::span{adjacency_}.subspan(begin, offsets_[vertex.index() + 1] - begin);
+        const auto index = vertex.index();
+        if (index >= vertex_count()) {
+            throw std::out_of_range{"incident vertex index"};
+        }
+        const auto begin = offsets_[index];
+        return std::span{adjacency_}.subspan(begin, offsets_[index + 1] - begin);
     }
 
   private:
@@ -64,7 +69,7 @@ struct EndpointsHash {
 
 } // namespace detail
 
-template <WeightType W> class Graph {
+template <typename W> class Graph {
   public:
     Graph(Graph&&) noexcept = default;
     Graph(const Graph&) = default;
@@ -74,7 +79,7 @@ template <WeightType W> class Graph {
     [[nodiscard]] std::size_t vertex_count() const { return adjacency_.vertex_count(); }
     [[nodiscard]] std::span<const Edge<W>> edges() const& { return edges_; }
     std::span<const Edge<W>> edges() const&& = delete;
-    [[nodiscard]] const Edge<W>& edge(EdgeId id) const& { return detail::span_at(edges(), id.index()); }
+    [[nodiscard]] const Edge<W>& edge(EdgeId id) const& { return edges_.at(id.index()); }
     const Edge<W>& edge(EdgeId) const&& = delete;
     [[nodiscard]] std::span<const EdgeId> incident(VertexId vertex) const& {
         return adjacency_.incident(vertex);
@@ -94,13 +99,11 @@ template <WeightType W> class Graph {
     detail::CsrIndex adjacency_;
 };
 
-template <WeightType W> class GraphBuilder {
+template <typename W> class GraphBuilder {
   public:
     explicit GraphBuilder(std::size_t vertices) : vertices_{vertices} {}
 
-    [[nodiscard]] Result<void> add_edge(VertexId u, VertexId v, W weight) {
-        return add_edge({.u = u, .v = v, .weight = weight});
-    }
+    [[nodiscard]] Result<void> add_edge(VertexId u, VertexId v, W weight) { return add_edge({u, v, weight}); }
 
     [[nodiscard]] Result<void> add_edge(Edge<W> edge) {
         if (edge.u.index() >= vertices_ || edge.v.index() >= vertices_) {
@@ -115,7 +118,7 @@ template <WeightType W> class GraphBuilder {
         if (edge.v < edge.u) {
             std::swap(edge.u, edge.v);
         }
-        if constexpr (std::floating_point<W>) {
+        if constexpr (std::is_floating_point_v<W>) {
             if (edge.weight == 0) {
                 edge.weight = 0; // Canonicalize negative zero for stable export.
             }

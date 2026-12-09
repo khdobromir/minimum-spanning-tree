@@ -2,6 +2,7 @@
 
 #include "mst/model/Graph.hpp"
 
+#include <array>
 #include <numeric>
 #include <random>
 
@@ -11,22 +12,14 @@ enum class GraphFamily { chain, star, tree, sparse, dense, complete, equal, sign
 enum class RandomEngine { mt19937, philox };
 
 [[nodiscard]] constexpr auto graph_family_names() {
-#if MST_HAS_REFLECTION
-    return detail::enum_names<GraphFamily>();
-#else
     using namespace std::string_view_literals;
     return std::array{"chain"sv,    "star"sv,  "tree"sv,           "sparse"sv,      "dense"sv,
                       "complete"sv, "equal"sv, "signed_weights"sv, "disconnected"sv};
-#endif
 }
 
 [[nodiscard]] constexpr auto random_engine_names() {
-#if MST_HAS_REFLECTION
-    return detail::enum_names<RandomEngine>();
-#else
     using namespace std::string_view_literals;
     return std::array{"mt19937"sv, "philox"sv};
-#endif
 }
 
 [[nodiscard]] constexpr std::string_view name(GraphFamily family) {
@@ -37,7 +30,7 @@ enum class RandomEngine { mt19937, philox };
     return random_engine_names().at(static_cast<std::size_t>(engine));
 }
 
-template <WeightType W> struct GenerationOptions {
+template <typename W> struct GenerationOptions {
     using Weight = W;
     std::size_t vertices{10};
     std::optional<std::size_t> edges{};
@@ -50,7 +43,7 @@ template <WeightType W> struct GenerationOptions {
     RandomEngine engine{RandomEngine::mt19937};
 };
 
-template <WeightType W> class GraphGenerator {
+template <typename W> class GraphGenerator {
   public:
     [[nodiscard]] static Result<GraphBuilder<W>> generate(const GenerationOptions<W>& options) {
         const auto count = edge_count(options);
@@ -63,7 +56,7 @@ template <WeightType W> class GraphGenerator {
             return generate_with(options, *count, engine);
         }
         case RandomEngine::philox:
-#if MST_HAS_PHILOX
+#ifdef __cpp_lib_philox_engine
         {
             std::philox4x64 engine{options.seed};
             return generate_with(options, *count, engine);
@@ -88,7 +81,7 @@ template <WeightType W> class GraphGenerator {
             options.low > options.high) {
             return fail(ErrorCode::invalid_option, "invalid finite weight range");
         }
-        if constexpr (std::floating_point<W>) {
+        if constexpr (std::is_floating_point_v<W>) {
             if (!std::isfinite(static_cast<long double>(options.high) - options.low)) {
                 return fail(ErrorCode::invalid_option, "weight interval exceeds long double range");
             }
@@ -114,23 +107,12 @@ template <WeightType W> class GraphGenerator {
             count = maximum;
         }
 
-        const auto density_to_count = [&](double density) -> Result<std::size_t> {
+        if (options.density) {
+            const auto density = *options.density;
             if (!std::isfinite(density) || density < 0 || density > 1) {
                 return fail(ErrorCode::invalid_option, "density must be in [0, 1]");
             }
-            return static_cast<std::size_t>(std::round(static_cast<long double>(density) * total));
-        };
-#if MST_HAS_OPTIONAL_RANGE
-        for (const auto density : options.density) {
-#else
-        if (options.density) {
-            const auto density = *options.density;
-#endif
-            const auto requested = density_to_count(density);
-            if (!requested) {
-                return std::unexpected{requested.error()};
-            }
-            count = *requested;
+            count = static_cast<std::size_t>(std::round(static_cast<long double>(density) * total));
         }
         count = options.edges.value_or(count);
 
@@ -168,14 +150,14 @@ template <WeightType W> class GraphGenerator {
         return {VertexId{left}, VertexId{left + 1 + rank - row_begin(vertices, left)}};
     }
 
-    template <std::uniform_random_bit_generator Engine>
+    template <typename Engine>
     [[nodiscard]] static Result<GraphBuilder<W>> generate_with(const GenerationOptions<W>& options,
                                                                std::size_t count, Engine& engine) {
         const auto random_index = [&](std::size_t upper) {
             return std::uniform_int_distribution<std::size_t>{0, upper}(engine);
         };
         const auto random_weight = [&] {
-            if constexpr (std::integral<W>) {
+            if constexpr (std::is_integral_v<W>) {
                 return std::uniform_int_distribution<W>{options.low, options.high}(engine);
             } else {
                 return static_cast<W>(
@@ -224,7 +206,7 @@ template <WeightType W> class GraphGenerator {
             return builder;
         }
 
-        std::ranges::sort(blocked);
+        std::sort(blocked.begin(), blocked.end());
         const auto available = simple_edge_limit(vertices) - base;
         const auto extra = count - base;
         const bool complement = extra > available / 2;
@@ -257,7 +239,7 @@ template <WeightType W> class GraphGenerator {
             }
         } else {
             std::vector sorted(sampled.begin(), sampled.end());
-            std::ranges::sort(sorted);
+            std::sort(sorted.begin(), sorted.end());
             for (const auto rank : sorted) {
                 if (auto result = append_missing(rank); !result) {
                     return std::unexpected{std::move(result.error())};

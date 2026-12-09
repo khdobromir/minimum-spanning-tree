@@ -5,22 +5,16 @@
 
 namespace mst {
 
-template <WeightType W> [[nodiscard]] std::unique_ptr<IMstAlgorithm<W>> make_algorithm(Algorithm algorithm) {
+template <typename W>
+[[nodiscard]] Result<SpanningTree<W>> build_mst(Algorithm algorithm, const Graph<W>& graph,
+                                                const BuildOptions<W>& options = {}) {
     switch (algorithm) {
     case Algorithm::prim:
-        return std::make_unique<PrimAlgorithm<W>>();
+        return PrimAlgorithm<W>::build(graph, options);
     case Algorithm::kruskal:
-        return std::make_unique<KruskalAlgorithm<W>>();
+        return KruskalAlgorithm<W>::build(graph, options);
     }
-    throw std::invalid_argument{"unknown algorithm"};
+    return fail(ErrorCode::invalid_option, "unknown algorithm");
 }
-
-#if MST_HAS_REFLECTION
-template <WeightType W> [[nodiscard]] constexpr std::string_view strategy_type(Algorithm algorithm) {
-    constexpr auto prim = std::meta::display_string_of(^^PrimAlgorithm<W>);
-    constexpr auto kruskal = std::meta::display_string_of(^^KruskalAlgorithm<W>);
-    return algorithm == Algorithm::prim ? prim : kruskal;
-}
-#endif
 
 } // namespace mst

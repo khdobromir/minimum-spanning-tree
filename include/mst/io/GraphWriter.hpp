@@ -9,7 +9,7 @@
 
 namespace mst {
 
-template <WeightType W> struct GraphWriter {
+template <typename W> struct GraphWriter {
     [[nodiscard]] static Result<void> write(const Graph<W>& graph, std::ostream& output) {
         output << number_text(graph.vertex_count()) << ' ' << number_text(graph.edges().size()) << '\n';
         for (const auto& edge : graph.edges()) {

@@ -1,6 +1,7 @@
 #include "mst/benchmark/benchmark.hpp"
 
 #include "mst/algorithms/strategies.hpp"
+#include "mst/build_info.hpp"
 #include "mst/io/GraphFileReader.hpp"
 #include "mst/io/atomic_output.hpp"
 #include "mst/utility/tracking_memory.hpp"
@@ -15,7 +16,16 @@
 namespace mst {
 namespace {
 
-template <WeightType W>
+template <typename Enum, std::size_t N>
+Result<Enum> choice(std::string_view value, const std::array<std::string_view, N>& names) {
+    const auto position = std::find(names.begin(), names.end(), value);
+    if (position == names.end()) {
+        return fail(ErrorCode::invalid_option, "unknown value '" + std::string{value} + "'");
+    }
+    return static_cast<Enum>(position - names.begin());
+}
+
+template <typename W>
 Result<Experiment> generation_case(GraphFamily family, std::size_t vertices, std::string_view amount,
                                    std::uint64_t seed, std::string_view low, std::string_view high,
                                    RandomEngine engine) {
@@ -70,13 +80,15 @@ Result<Experiment> parse_file_case(std::istream& input, const std::filesystem::p
     if (!(input >> std::quoted(file) >> type) || file.empty()) {
         return fail(ErrorCode::invalid_config, "expected graph file path and weight type");
     }
-    return parse_weight_kind(type).transform([&](WeightKind kind) -> Experiment {
-        auto path = config_dir / file;
-        if (kind == WeightKind::int64) {
-            return FileExperiment<std::int64_t>{std::move(path)};
-        }
-        return FileExperiment<double>{std::move(path)};
-    });
+    const auto kind = parse_weight_kind(type);
+    if (!kind) {
+        return std::unexpected{kind.error()};
+    }
+    auto path = config_dir / file;
+    if (*kind == WeightKind::int64) {
+        return Experiment{FileExperiment<std::int64_t>{std::move(path)}};
+    }
+    return Experiment{FileExperiment<double>{std::move(path)}};
 }
 
 Result<void> apply_config(BenchmarkConfig& config, std::string_view name, std::istream& input,
@@ -126,7 +138,12 @@ Result<void> apply_config(BenchmarkConfig& config, std::string_view name, std::i
     }
     std::string token;
     input >> token;
-    return parse_number<std::size_t>(token).transform([&](std::size_t number) { *setting = number; });
+    const auto number = parse_number<std::size_t>(token);
+    if (!number) {
+        return std::unexpected{number.error()};
+    }
+    *setting = *number;
+    return {};
 }
 
 using Time = std::chrono::nanoseconds::rep;
@@ -142,9 +159,9 @@ struct Phase {
     std::string_view validation{"not_applicable"};
 };
 
-template <typename Work> auto measure(Phase& phase, bool record, Work&& work) {
+template <typename Work> auto measure(Phase& phase, bool record, Work work) {
     const auto start = std::chrono::steady_clock::now();
-    auto value = std::forward<Work>(work)();
+    auto value = work();
     const auto end = std::chrono::steady_clock::now();
     if (record) {
         phase.times.push_back(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
@@ -193,11 +210,11 @@ void add_phase(Records& records, const CaseInfo& info, const Phase& phase) {
     const auto prefix =
         std::format("{},{},{},{},{},{},{},{},{},{}", phase.name, info.family, info.vertices, info.edges,
                     density, info.weight_type, info.seed, info.id, info.engine, csv_field(info.source));
-    for (const auto [index, time] : phase.times | std::views::enumerate) {
-        records.raw += std::format("{},{},{}\n", prefix, index + 1, time);
+    for (std::size_t i = 0; i < phase.times.size(); ++i) {
+        records.raw += std::format("{},{},{}\n", prefix, i + 1, phase.times[i]);
     }
     auto times = phase.times;
-    std::ranges::sort(times);
+    std::sort(times.begin(), times.end());
     const auto middle = times.size() / 2;
     const auto median = times.size() % 2 ? times[middle] : std::midpoint(times[middle - 1], times[middle]);
     records.aggregate +=
@@ -229,17 +246,18 @@ void add_phase(Records& records, const CaseInfo& info, const Phase& phase) {
     records.aggregate += '\n';
 }
 
-template <WeightType W>
+template <typename W>
 Result<std::optional<typename WeightTraits<W>::Sum>>
-measure_memory(const IMstAlgorithm<W>& algorithm, const Graph<W>& graph, std::size_t graph_live,
-               std::size_t graph_peak, VertexId start, bool connected, bool exchange, Phase& phase) {
+measure_memory(Algorithm algorithm, const Graph<W>& graph, std::size_t graph_live, std::size_t graph_peak,
+               VertexId start, bool connected, bool exchange, Phase& phase) {
     using Sum = WeightTraits<W>::Sum;
     TrackingMemoryResource combined;
     TrackingMemoryResource scratch{&combined};
     TrackingMemoryResource storage{&combined};
     std::optional<Sum> sum;
     {
-        const auto tree = algorithm.build(graph, {.start = start, .scratch = &scratch, .storage = &storage});
+        const auto tree =
+            build_mst(algorithm, graph, {.start = start, .scratch = &scratch, .storage = &storage});
         if (!tree && tree.error().code != ErrorCode::disconnected) {
             return std::unexpected{tree.error()};
         }
@@ -256,7 +274,7 @@ measure_memory(const IMstAlgorithm<W>& algorithm, const Graph<W>& graph, std::si
         } else {
             phase.validation = "disconnected";
         }
-        MST_ASSERT(scratch.stats().current_bytes == 0);
+        assert(scratch.stats().current_bytes == 0);
     }
     phase.memory = combined.stats();
     phase.scratch = scratch.stats();
@@ -265,7 +283,7 @@ measure_memory(const IMstAlgorithm<W>& algorithm, const Graph<W>& graph, std::si
     return sum;
 }
 
-template <WeightType W> bool is_connected(const Graph<W>& graph) {
+template <typename W> bool is_connected(const Graph<W>& graph) {
     DisjointSetUnion sets{graph.vertex_count()};
     for (const auto& edge : graph.edges()) {
         static_cast<void>(sets.unite(edge.u, edge.v));
@@ -277,7 +295,7 @@ template <typename Options>
 Result<void> run_case(const Options& options, const BenchmarkConfig& config, std::size_t id,
                       Records& records) {
     using W = Options::Weight;
-    constexpr bool from_file = std::same_as<Options, FileExperiment<W>>;
+    constexpr bool from_file = std::is_same_v<Options, FileExperiment<W>>;
     CaseInfo info{.id = id,
                   .vertices = 0,
                   .edges = 0,
@@ -347,18 +365,16 @@ Result<void> run_case(const Options& options, const BenchmarkConfig& config, std
     if (config.start.index() >= info.vertices) {
         return fail(ErrorCode::vertex_out_of_range, "benchmark Prim start is outside 1..n");
     }
-    const auto prim_solver = make_algorithm<W>(Algorithm::prim);
-    const auto kruskal_solver = make_algorithm<W>(Algorithm::kruskal);
     const BuildOptions<W> build_options{.start = config.start};
     for (std::size_t index = 0; index < count; ++index) {
         const bool record = index >= config.warmups;
         const bool prim_first = index % 2 == 0;
-        const auto first = measure(prim_first ? prim : kruskal, record, [&] {
-            return (prim_first ? prim_solver : kruskal_solver)->build(*graph, build_options);
-        });
-        const auto second = measure(prim_first ? kruskal : prim, record, [&] {
-            return (prim_first ? kruskal_solver : prim_solver)->build(*graph, build_options);
-        });
+        const auto first_algorithm = prim_first ? Algorithm::prim : Algorithm::kruskal;
+        const auto second_algorithm = prim_first ? Algorithm::kruskal : Algorithm::prim;
+        const auto first = measure(prim_first ? prim : kruskal, record,
+                                   [&] { return build_mst(first_algorithm, *graph, build_options); });
+        const auto second = measure(prim_first ? kruskal : prim, record,
+                                    [&] { return build_mst(second_algorithm, *graph, build_options); });
         if (!first || !second) {
             if (first || first.error().code != ErrorCode::disconnected) {
                 return first ? fail(ErrorCode::invalid_tree, "algorithms disagree on connectivity")
@@ -383,12 +399,12 @@ Result<void> run_case(const Options& options, const BenchmarkConfig& config, std
     const bool connected = is_connected(*tracked_graph);
     const bool exchange = info.edges <= config.exchange_limit / info.vertices;
     const auto graph_stats = graph_memory.stats();
-    const auto p = measure_memory(*prim_solver, *tracked_graph, graph_stats.current_bytes,
+    const auto p = measure_memory(Algorithm::prim, *tracked_graph, graph_stats.current_bytes,
                                   graph_stats.peak_bytes, config.start, connected, exchange, prim);
     if (!p) {
         return std::unexpected{p.error()};
     }
-    const auto k = measure_memory(*kruskal_solver, *tracked_graph, graph_stats.current_bytes,
+    const auto k = measure_memory(Algorithm::kruskal, *tracked_graph, graph_stats.current_bytes,
                                   graph_stats.peak_bytes, config.start, connected, exchange, kruskal);
     if (!k) {
         return std::unexpected{k.error()};
@@ -443,7 +459,7 @@ std::string metadata(const BenchmarkConfig& config) {
     add("build_type", MST_BUILD_TYPE);
     add("compiler_flags", MST_BUILD_FLAGS);
     add("project_version", MST_PROJECT_VERSION);
-    add("cpp26_profile", MST_PROFILE);
+    add("cpp_standard", MST_CPP_STANDARD);
     add("repetitions", number_text(config.repetitions));
     add("warmups", number_text(config.warmups));
     add("memory_limit_bytes", number_text(config.memory_limit_bytes));
@@ -520,16 +536,16 @@ Result<void> BenchmarkRunner::run(const std::filesystem::path& output) const {
         return checked;
     }
     for (const auto& experiment : config_.cases) {
-        auto checked = detail::visit(
-            [&](const auto& options) -> Result<void> {
-                if constexpr (requires { options.path; }) {
-                    return check_overlap(options.path);
-                }
-                return {};
-            },
-            experiment);
-        if (!checked) {
-            return checked;
+        const std::filesystem::path* path = nullptr;
+        if (const auto* integer = std::get_if<FileExperiment<std::int64_t>>(&experiment)) {
+            path = &integer->path;
+        } else if (const auto* decimal = std::get_if<FileExperiment<double>>(&experiment)) {
+            path = &decimal->path;
+        }
+        if (path) {
+            if (auto checked = check_overlap(*path); !checked) {
+                return checked;
+            }
         }
     }
     constexpr std::string_view fields =
@@ -541,18 +557,22 @@ Result<void> BenchmarkRunner::run(const std::filesystem::path& output) const {
             "result_peak_bytes,combined_peak_bytes\n",
             fields),
         .raw = std::format("{},repetition,time_ns\n", fields)};
-    for (const auto [index, experiment] : config_.cases | std::views::enumerate) {
-        const auto id = static_cast<std::size_t>(index) + 1;
-        auto result = detail::visit(
-            [&](const auto& options) { return run_case(options, config_, id, records); }, experiment);
+    for (std::size_t index = 0; index < config_.cases.size(); ++index) {
+        const auto id = index + 1;
+        auto result = std::visit([&](const auto& options) { return run_case(options, config_, id, records); },
+                                 config_.cases[index]);
         if (!result) {
             result.error().detail = std::format("case {}: {}", id, result.error().detail);
             return result;
         }
     }
-    return save(outputs[1], records.raw)
-        .and_then([&] { return save(outputs[2], metadata(config_)); })
-        .and_then([&] { return save(outputs[0], records.aggregate); });
+    if (auto result = save(outputs[1], records.raw); !result) {
+        return result;
+    }
+    if (auto result = save(outputs[2], metadata(config_)); !result) {
+        return result;
+    }
+    return save(outputs[0], records.aggregate);
 }
 
 } // namespace mst

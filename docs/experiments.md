@@ -1,12 +1,22 @@
 # Эксперименты
 
-Запуск производится из корня репозитория.
+Подключите `mst_benchmark` и вызовите `BenchmarkRunner` из своего приложения. Относительные пути в примере рассчитаны на запуск из корня репозитория.
 
-```bash
-cmake --preset release
-cmake --build --preset release
-build/release/mst benchmark --config benchmarks/configs/coursework.conf --output /tmp/coursework.csv
+```cpp
+#include "mst/benchmark/benchmark.hpp"
+
+mst::Result<void> run_benchmarks() {
+    auto config = mst::BenchmarkRunner::read_config("benchmarks/configs/smoke.conf");
+    if (!config) {
+        return std::unexpected{std::move(config.error())};
+    }
+
+    const mst::BenchmarkRunner runner{std::move(*config)};
+    return runner.run("/tmp/mst-smoke.csv");
+}
 ```
+
+Основная сборка использует C++23. Для `coursework.conf` нужен движок Philox. Он доступен в пресете `cpp26` со стандартной библиотекой, которая предоставляет `std::philox4x64`.
 
 ## Конфигурация
 
@@ -45,7 +55,7 @@ case chain 10000 auto int64 42 -100 100 mt19937
 
 Обычные контейнеры черновика, DFS и проверки, стек, расходы аллокатора и RSS процесса лежат за пределами PMR-замера. Для `read` и `path_*` поля памяти пустые.
 
-`valid_exchange` означает полную проверку, включая условие обмена. Если `n × m` превышает `exchange_limit`, применяется структурная проверка обоих остовов и сравнение их весов. Такой результат помечается `valid_structure_only`. Полная проверка доступна в `mst compare` и `mst solve --validate`.
+`valid_exchange` означает полную проверку, включая условие обмена. Если `n × m` превышает `exchange_limit`, применяется структурная проверка обоих остовов и сравнение их весов. Такой результат помечается `valid_structure_only`. Для полной проверки отдельного остова вызовите `MstValidator<W>::validate`.
 
 Каждый выходной CSV заменяется после успешной записи временного файла. Основной CSV публикуется после обоих сопутствующих файлов. При сбое во время публикации нескольких файлов повторите экспорт, чтобы получить согласованный комплект.
 

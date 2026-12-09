@@ -1,8 +1,7 @@
 #pragma once
 
-#include "mst/utility/features.hpp"
-
 #include <algorithm>
+#include <cassert>
 #include <limits>
 #include <memory_resource>
 
@@ -41,7 +40,7 @@ class TrackingMemoryResource final : public std::pmr::memory_resource {
     }
 
     void do_deallocate(void* address, std::size_t bytes, std::size_t alignment) override {
-        MST_ASSERT(bytes <= stats_.current_bytes);
+        assert(bytes <= stats_.current_bytes);
         upstream_->deallocate(address, bytes, alignment);
         stats_.current_bytes -= bytes;
         ++stats_.deallocation_count;

@@ -4,18 +4,9 @@
 
 namespace mst {
 
-template <WeightType W> class KruskalAlgorithm final : public IMstAlgorithm<W> {
-  public:
-    [[nodiscard]] std::string_view name() const noexcept override {
-#if MST_HAS_REFLECTION
-        return detail::enum_names<Algorithm>()[std::to_underlying(Algorithm::kruskal)];
-#else
-        return "kruskal";
-#endif
-    }
-
-    [[nodiscard]] Result<SpanningTree<W>> build(const Graph<W>& graph,
-                                                BuildOptions<W> options = {}) const override {
+template <typename W> struct KruskalAlgorithm {
+    [[nodiscard]] static Result<SpanningTree<W>> build(const Graph<W>& graph,
+                                                       const BuildOptions<W>& options = {}) {
         const auto vertices = graph.vertex_count();
         if (vertices == 0) {
             return fail(ErrorCode::invalid_vertex_count, "the graph has no vertices");
@@ -23,9 +14,12 @@ template <WeightType W> class KruskalAlgorithm final : public IMstAlgorithm<W> {
         const auto required = vertices - 1;
         DisjointSetUnion sets{vertices, options.scratch};
         std::pmr::vector<EdgeId> order(graph.edges().size(), options.scratch);
-        std::ranges::transform(std::views::iota(std::size_t{0}, order.size()), order.begin(),
-                               [](std::size_t index) { return EdgeId{index}; });
-        std::ranges::sort(order, {}, [&](EdgeId id) { return graph.edge(id).key(); });
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            order[i] = EdgeId{i};
+        }
+        std::sort(order.begin(), order.end(), [&](EdgeId left, EdgeId right) {
+            return graph.edge(left).key() < graph.edge(right).key();
+        });
         std::pmr::vector<EdgeId> accepted{options.scratch};
         accepted.reserve(required);
         detail::TraceProgress<W> progress;
@@ -37,7 +31,7 @@ template <WeightType W> class KruskalAlgorithm final : public IMstAlgorithm<W> {
                 accepted.push_back(id);
             }
             if (options.trace) {
-                (*options.trace)(KruskalStep<W>{
+                options.trace(KruskalStep<W>{
                     progress.step(edge, joined ? Decision::accepted : Decision::cycle, accepted.size()),
                     sets.component_count()});
             }

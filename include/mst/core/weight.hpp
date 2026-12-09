@@ -1,22 +1,14 @@
 #pragma once
 
-#include "mst/features.hpp"
 #include "mst/utility/error.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <compare>
-#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <optional>
 #include <type_traits>
-#include <variant>
-
-#if MST_HAS_CHECKED_ADD
-#include <stdckdint.h>
-#endif
 
 namespace mst {
 
@@ -36,7 +28,12 @@ class ExactIntegerSum {
         return high_ == (value < 0 ? -1 : 0) ? std::optional{value} : std::nullopt;
     }
 
-    constexpr auto operator<=>(const ExactIntegerSum&) const = default;
+    constexpr bool operator<(const ExactIntegerSum& other) const {
+        if (high_ != other.high_) {
+            return high_ < other.high_;
+        }
+        return low_ < other.low_;
+    }
 
   private:
     std::int64_t high_{};
@@ -45,20 +42,7 @@ class ExactIntegerSum {
 
 } // namespace detail
 
-template <typename W>
-concept WeightType = std::same_as<W, std::int64_t> || std::same_as<W, double>;
-
-[[nodiscard]] constexpr auto checked_add(std::int64_t left, std::int64_t right)
-    -> std::optional<std::int64_t> {
-#if MST_HAS_CHECKED_ADD
-    if !consteval {
-        std::int64_t sum{};
-        if (ckd_add(&sum, left, right)) {
-            return std::nullopt;
-        }
-        return sum;
-    }
-#endif
+[[nodiscard]] constexpr std::optional<std::int64_t> checked_add(std::int64_t left, std::int64_t right) {
     using Limits = std::numeric_limits<std::int64_t>;
     if ((right > 0 && left > Limits::max() - right) || (right < 0 && left < Limits::min() - right)) {
         return std::nullopt;
@@ -66,18 +50,21 @@ concept WeightType = std::same_as<W, std::int64_t> || std::same_as<W, double>;
     return left + right;
 }
 
-template <WeightType W> struct WeightTraits {
-    using Sum = std::conditional_t<std::integral<W>, W, long double>;
+template <typename W> struct WeightTraits {
+    static_assert(std::is_same_v<W, std::int64_t> || std::is_same_v<W, double>,
+                  "only int64 and double weights are supported");
+
+    using Sum = std::conditional_t<std::is_integral_v<W>, W, long double>;
 
     [[nodiscard]] static constexpr bool finite(W weight) {
-        if constexpr (std::floating_point<W>) {
+        if constexpr (std::is_floating_point_v<W>) {
             return std::isfinite(weight);
         }
         return true;
     }
 
     [[nodiscard]] static bool equivalent(Sum left, Sum right) {
-        if constexpr (std::floating_point<W>) {
+        if constexpr (std::is_floating_point_v<W>) {
             constexpr long double absolute = 1e-12L;
             constexpr long double relative = 1e-12L;
             return std::isfinite(left) && std::isfinite(right) &&
@@ -87,12 +74,12 @@ template <WeightType W> struct WeightTraits {
     }
 };
 
-template <WeightType W> class WeightAccumulator {
+template <typename W> class WeightAccumulator {
   public:
     using Sum = WeightTraits<W>::Sum;
 
     [[nodiscard]] Result<void> add(W weight) {
-        if constexpr (std::integral<W>) {
+        if constexpr (std::is_integral_v<W>) {
             const auto sum = checked_add(sum_, weight);
             if (!sum) {
                 return fail(ErrorCode::weight_overflow, "int64 running total is out of range");
@@ -115,7 +102,7 @@ template <WeightType W> class WeightAccumulator {
     }
 
     [[nodiscard]] Sum value() const {
-        if constexpr (std::floating_point<W>) {
+        if constexpr (std::is_floating_point_v<W>) {
             return sum_ + compensation_;
         }
         return sum_;
@@ -123,7 +110,7 @@ template <WeightType W> class WeightAccumulator {
 
   private:
     Sum sum_{};
-    [[no_unique_address]] std::conditional_t<std::floating_point<W>, Sum, std::monostate> compensation_{};
+    long double compensation_{};
 };
 
 } // namespace mst

@@ -3,7 +3,7 @@
 #include "mst/model/Edge.hpp"
 
 #include <memory_resource>
-#include <ranges>
+#include <utility>
 #include <vector>
 
 namespace mst {
@@ -13,8 +13,9 @@ class DisjointSetUnion {
     explicit DisjointSetUnion(std::size_t count,
                               std::pmr::memory_resource* memory = std::pmr::get_default_resource())
         : parents_(count, memory), sizes_(count, 1, memory), components_{count} {
-        std::ranges::transform(std::views::iota(std::size_t{0}, count), parents_.begin(),
-                               [](std::size_t i) { return VertexId{i}; });
+        for (std::size_t i = 0; i < count; ++i) {
+            parents_[i] = VertexId{i};
+        }
     }
 
     [[nodiscard]] VertexId find(VertexId vertex) {
@@ -23,8 +24,9 @@ class DisjointSetUnion {
             root = parents_[root.index()];
         }
         while (vertex != root) {
-            auto& parent = parents_[vertex.index()];
-            vertex = std::exchange(parent, root);
+            const auto parent = parents_[vertex.index()];
+            parents_[vertex.index()] = root;
+            vertex = parent;
         }
         return root;
     }

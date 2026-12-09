@@ -6,18 +6,9 @@
 
 namespace mst {
 
-template <WeightType W> class PrimAlgorithm final : public IMstAlgorithm<W> {
-  public:
-    [[nodiscard]] std::string_view name() const noexcept override {
-#if MST_HAS_REFLECTION
-        return detail::enum_names<Algorithm>()[std::to_underlying(Algorithm::prim)];
-#else
-        return "prim";
-#endif
-    }
-
-    [[nodiscard]] Result<SpanningTree<W>> build(const Graph<W>& graph,
-                                                BuildOptions<W> options = {}) const override {
+template <typename W> struct PrimAlgorithm {
+    [[nodiscard]] static Result<SpanningTree<W>> build(const Graph<W>& graph,
+                                                       const BuildOptions<W>& options = {}) {
         const auto vertices = graph.vertex_count();
         if (options.start.index() >= vertices) {
             return fail(ErrorCode::vertex_out_of_range, "Prim start is outside 1..n");
@@ -44,7 +35,7 @@ template <WeightType W> class PrimAlgorithm final : public IMstAlgorithm<W> {
             const auto id = queue.top();
             queue.pop();
             const auto& edge = graph.edge(id);
-            MST_ASSERT(included[edge.u.index()] || included[edge.v.index()]);
+            assert(included[edge.u.index()] || included[edge.v.index()]);
             const auto next = included[edge.u.index()] ? edge.v : edge.u;
             auto decision = Decision::already_included;
             if (!included[next.index()]) {
@@ -53,7 +44,7 @@ template <WeightType W> class PrimAlgorithm final : public IMstAlgorithm<W> {
                 include(next);
             }
             if (options.trace) {
-                (*options.trace)(
+                options.trace(
                     PrimStep<W>{progress.step(edge, decision, accepted.size()), accepted.size() + 1});
             }
         }
